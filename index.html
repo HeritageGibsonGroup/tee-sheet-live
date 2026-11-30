@@ -115,6 +115,7 @@
   .ts-manage-btn:hover{ background:var(--ivory); }
   .ts-login-card{ max-width:380px; margin:18px auto 0; background:#fff; border:1px solid var(--ivory-line); border-radius:12px; padding:20px 18px; }
   .ts-login-card label{ display:block; font-size:13px; color:#6b6a5e; font-weight:600; margin:10px 0 6px; }
+  .ts-login-card .ts-login-hidden-user{ position:absolute; width:1px; height:1px; padding:0; margin:-1px; overflow:hidden; clip:rect(0 0 0 0); border:0; opacity:0; }
   .ts-login-card input{ width:100%; font-family:'Inter',sans-serif; font-size:16px; padding:11px 12px; border-radius:8px; border:1px solid var(--ivory-line); background:#fff; color:var(--ink); }
   .ts-login-btn{ width:100%; margin-top:14px; font-family:'Inter',sans-serif; font-size:15px; font-weight:600; padding:12px; border:none; border-radius:8px; background:var(--fairway); color:var(--ivory); cursor:pointer; }
   .ts-login-alt{ margin-top:14px; display:flex; justify-content:center; gap:10px; align-items:center; }
@@ -1043,11 +1044,11 @@
   const GOLF_TOMORROW_EXTRA_CC = ['stevekirchhoff52@gmail.com', 'rtleene@aol.com'];
   const BOOKING_WINDOW_DAYS = 14; // club allows booking 2 weeks ahead
   const WEEKS_AHEAD = 52;
-  const VERSION_DATE = 'November 27, 2026'; // update this each time a change is promoted to live
+  const VERSION_DATE = 'November 30, 2026'; // update this each time a change is promoted to live
   // Shown in the top-right corner next to the script's own SCRIPT_VERSION, so
   // it's easy to see which page and script versions a site is running.
   // Bump it with every change to this file.
-  const APP_VERSION = '2026.11.27b';
+  const APP_VERSION = '2026.11.30';
   const PLAY_DOWS = [1,3,5]; // Mon, Wed, Fri
   const HOLES_CYCLE = ['18','F9','B9'];
   const HOLES_LABEL = { '18': '18 holes', 'F9': 'Front 9', 'B9': 'Back 9' };
@@ -3289,28 +3290,30 @@
         if(step === 'email'){
           body = `
             <label for="ts-login-email">Email address</label>
-            <input id="ts-login-email" type="email" inputmode="email" autocomplete="email" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="you@example.com" value="${esc(email)}">
-            <button class="ts-login-btn" id="ts-login-next">Continue</button>
+            <input id="ts-login-email" name="username" type="email" inputmode="email" autocomplete="username" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="you@example.com" value="${esc(email)}">
+            <button type="submit" class="ts-login-btn" id="ts-login-next">Continue</button>
             <div class="ts-login-alt">
-              <button class="ts-pin-link" id="ts-login-guest">I'm a guest</button>
+              <button type="button" class="ts-pin-link" id="ts-login-guest">I'm a guest</button>
               
-              <button class="ts-pin-link" id="ts-login-admin">League admin</button>
+              <button type="button" class="ts-pin-link" id="ts-login-admin">League admin</button>
             </div>`;
         } else if(step === 'pin'){
           body = `
+            <input class="ts-login-hidden-user" type="email" name="username" autocomplete="username" value="${esc(email)}" tabindex="-1" aria-hidden="true" readonly>
             <label for="ts-login-pin">Enter your PIN</label>
-            <input id="ts-login-pin" type="password" inputmode="numeric" autocomplete="off" placeholder="PIN">
-            <button class="ts-login-btn" id="ts-login-next">Sign in</button>
-            <div class="ts-login-alt"><button class="ts-pin-link" id="ts-login-back">Use a different email</button></div>`;
+            <input id="ts-login-pin" name="password" type="password" inputmode="numeric" autocomplete="current-password" placeholder="PIN">
+            <button type="submit" class="ts-login-btn" id="ts-login-next">Sign in</button>
+            <div class="ts-login-alt"><button type="button" class="ts-pin-link" id="ts-login-back">Use a different email</button></div>`;
         } else if(step === 'newpin'){
           body = `
             <p class="ts-login-note">First time signing in. Choose a 4-digit PIN — you'll need it again on other devices.</p>
+            <input class="ts-login-hidden-user" type="email" name="username" autocomplete="username" value="${esc(email)}" tabindex="-1" aria-hidden="true" readonly>
             <label for="ts-login-pin">New PIN</label>
-            <input id="ts-login-pin" type="password" inputmode="numeric" maxlength="4" autocomplete="off" placeholder="4 digits">
+            <input id="ts-login-pin" name="password" type="password" inputmode="numeric" maxlength="4" autocomplete="new-password" passwordrules="minlength: 4; maxlength: 4; required: digit;" placeholder="4 digits">
             <label for="ts-login-pin2">Confirm PIN</label>
-            <input id="ts-login-pin2" type="password" inputmode="numeric" maxlength="4" autocomplete="off" placeholder="4 digits again">
-            <button class="ts-login-btn" id="ts-login-next">Save PIN &amp; sign in</button>
-            <div class="ts-login-alt"><button class="ts-pin-link" id="ts-login-back">Use a different email</button></div>`;
+            <input id="ts-login-pin2" name="password-confirm" type="password" inputmode="numeric" maxlength="4" autocomplete="new-password" passwordrules="minlength: 4; maxlength: 4; required: digit;" placeholder="4 digits again">
+            <button type="submit" class="ts-login-btn" id="ts-login-next">Save PIN &amp; sign in</button>
+            <div class="ts-login-alt"><button type="button" class="ts-pin-link" id="ts-login-back">Use a different email</button></div>`;
         } else if(step === 'guest'){
           body = `
             <label for="ts-login-pin">Guest PIN</label>
@@ -3324,6 +3327,11 @@
             <button class="ts-login-btn" id="ts-login-next">Continue as admin</button>
             <div class="ts-login-alt"><button class="ts-pin-link" id="ts-login-back">Back</button></div>`;
         }
+        // Player steps (email, PIN, new PIN) sit in a real <form> with the email as the
+        // "username", so Safari / iCloud Passwords and other password managers can save the
+        // email + PIN together and fill both next time. Guest and admin PINs stay outside a
+        // form with autocomplete off so they don't overwrite a player's saved PIN.
+        const usesForm = (step === 'email' || step === 'pin' || step === 'newpin');
         root.innerHTML = `
           ${testBannerHtml()}
           <div class="ts-header">
@@ -3332,21 +3340,29 @@
             <p class="ts-sub">Sign in to continue.</p>
           </div>
           <div class="ts-body">
-            <div class="ts-login-card" id="ts-login-card">
+            ${usesForm ? `<form class="ts-login-card" id="ts-login-card" method="post" action="#" novalidate>` : `<div class="ts-login-card" id="ts-login-card">`}
               ${body}
               <p class="ts-login-err" id="ts-login-err" role="alert">${esc(err)}</p>
-            </div>
+            ${usesForm ? `</form>` : `</div>`}
           </div>`;
         const first = document.getElementById(step === 'email' ? 'ts-login-email' : 'ts-login-pin');
         if(first) first.focus();
         const bind = (id, fn) => { const el = document.getElementById(id); if(el) el.onclick = fn; };
-        bind('ts-login-next', submit);
+        const form = usesForm ? document.getElementById('ts-login-card') : null;
+        if(form){
+          // The form's own submit (button tap or Enter) runs sign-in without reloading the page.
+          form.addEventListener('submit', (e) => { e.preventDefault(); submit(); });
+        } else {
+          bind('ts-login-next', submit);
+        }
         bind('ts-login-back', () => { step = 'email'; err = ''; cands = []; draw(); });
         bind('ts-login-guest', () => { step = 'guest'; err = ''; draw(); });
         bind('ts-login-admin', () => { step = 'admin'; err = ''; draw(); });
-        root.querySelectorAll('#ts-login-card input').forEach(inp => {
-          inp.addEventListener('keydown', (e) => { if(e.key === 'Enter') submit(); });
-        });
+        if(!form){
+          root.querySelectorAll('#ts-login-card input').forEach(inp => {
+            inp.addEventListener('keydown', (e) => { if(e.key === 'Enter') submit(); });
+          });
+        }
       };
       const val = (id) => { const el = document.getElementById(id); return el ? el.value.trim() : ''; };
       const submit = async () => {
