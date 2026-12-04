@@ -1011,6 +1011,47 @@
   // Remembered per device, not per login — someone who needs bigger targets
   // needs them every round, and asking again each time would defeat the point.
   const BIG_CONTROLS_KEY = IS_LIVE_ENV ? 'golf-league-big-controls' : 'golf-league-big-controls-TEST';
+  // Live Scoring > Expand Scorecards (Tom, Dec 4, 2026): "Sync scroll" makes
+  // every team's card scroll sideways together (on by default, can be turned
+  // off), and the spot each card was scrolled to is remembered for that
+  // round, so coming back (or the screen refreshing as scores come in) stays
+  // on the series you were looking at instead of jumping back to hole 1.
+  const LIVE_SC_SYNC_KEY = IS_LIVE_ENV ? 'golf-league-live-sc-sync' : 'golf-league-live-sc-sync-TEST';
+  const LIVE_SC_SCROLL_KEY = IS_LIVE_ENV ? 'golf-league-live-sc-scroll' : 'golf-league-live-sc-scroll-TEST';
+  let liveScSync = true;
+  try{ liveScSync = localStorage.getItem(LIVE_SC_SYNC_KEY) !== 'false'; }catch(e){}
+  // { dateKey, all: px, teams: { teamIndex: px } }
+  let liveScScroll = { dateKey: '', all: 0, teams: {} };
+  try{ const saved = JSON.parse(localStorage.getItem(LIVE_SC_SCROLL_KEY) || 'null'); if(saved && typeof saved === 'object') liveScScroll = Object.assign({ dateKey: '', all: 0, teams: {} }, saved); }catch(e){}
+  function saveLiveScScroll(){ try{ localStorage.setItem(LIVE_SC_SCROLL_KEY, JSON.stringify(liveScScroll)); }catch(e){} }
+  // Called after every render: put each card back where it was, and hook up
+  // the syncing + remembering.
+  function setupLiveScorecardScroll(){
+    const boxes = Array.from(document.querySelectorAll('.ts-live-sc-scroll'));
+    if(!boxes.length) return;
+    const dateKey = boxes[0].getAttribute('data-date') || '';
+    if(liveScScroll.dateKey !== dateKey){ liveScScroll = { dateKey, all: 0, teams: {} }; }
+    boxes.forEach(b => {
+      const ti = b.getAttribute('data-team');
+      const saved = liveScSync ? liveScScroll.all : (typeof liveScScroll.teams[ti] === 'number' ? liveScScroll.teams[ti] : liveScScroll.all);
+      b.scrollLeft = saved || 0;
+    });
+    let saveTimer = null;
+    boxes.forEach(b => {
+      b.addEventListener('scroll', () => {
+        const x = b.scrollLeft;
+        if(liveScSync){
+          boxes.forEach(o => { if(o !== b && Math.abs(o.scrollLeft - x) > 1) o.scrollLeft = x; });
+          liveScScroll.all = x;
+          liveScScroll.teams = {};
+        } else {
+          liveScScroll.teams[b.getAttribute('data-team')] = x;
+        }
+        clearTimeout(saveTimer);
+        saveTimer = setTimeout(saveLiveScScroll, 250);
+      }, { passive: true });
+    });
+  }
   // Data Import/Export & Comparison always deals with exactly two sides — this
   // app, and a snapshot pasted in from "the other one" — so these name which
   // is which in plain "test"/"live" terms instead of the generic "here"/
@@ -1044,11 +1085,11 @@
   const GOLF_TOMORROW_EXTRA_CC = ['stevekirchhoff52@gmail.com', 'rtleene@aol.com'];
   const BOOKING_WINDOW_DAYS = 14; // club allows booking 2 weeks ahead
   const WEEKS_AHEAD = 52;
-  const VERSION_DATE = 'November 30, 2026'; // update this each time a change is promoted to live
+  const VERSION_DATE = 'December 4, 2026'; // update this each time a change is promoted to live
   // Shown in the top-right corner next to the script's own SCRIPT_VERSION, so
   // it's easy to see which page and script versions a site is running.
   // Bump it with every change to this file.
-  const APP_VERSION = '2026.11.30';
+  const APP_VERSION = '2026.12.04';
   const PLAY_DOWS = [1,3,5]; // Mon, Wed, Fri
   const HOLES_CYCLE = ['18','F9','B9'];
   const HOLES_LABEL = { '18': '18 holes', 'F9': 'Front 9', 'B9': 'Back 9' };
@@ -7009,7 +7050,7 @@ function computedCourseHandicap(indexVal, tee){
       return `
         <div class="ts-scorecard-block">
           <div class="ts-team-num">Team ${ti + 1}${ti === myTeamIndex ? ' <span class="ts-team-so">(mine)</span>' : ''}</div>
-          <div style="overflow-x:auto;">
+          <div class="ts-live-sc-scroll" data-team="${ti}" data-date="${esc(dateKey)}" style="overflow-x:auto;">
             <table class="ts-scorecard-table ts-live-scorecard">
               <thead>
                 <tr><th></th><th colspan="9">Front 9</th><th colspan="9">Back 9</th><th></th></tr>
@@ -7146,7 +7187,10 @@ function computedCourseHandicap(indexVal, tee){
       </div>
       <div class="ts-teams-block" style="margin-top:16px;">
         <div class="ts-section-title-row" style="margin:0 0 8px;">
-          <button type="button" class="ts-duty-sort-btn" id="ts-live-scorecards-toggle">${liveScorecardsOpen ? 'Collapse Scorecards' : 'Expand Scorecards'}</button>
+          <span style="display:flex; flex-wrap:wrap; align-items:center; gap:8px;">
+            <button type="button" class="ts-duty-sort-btn" id="ts-live-scorecards-toggle">${liveScorecardsOpen ? 'Collapse Scorecards' : 'Expand Scorecards'}</button>
+            ${liveScorecardsOpen && liveScorecardsHtml ? `<button type="button" class="ts-duty-sort-btn${liveScSync ? ' subtle-active' : ''}" id="ts-live-sc-sync-toggle" aria-pressed="${liveScSync}" title="${liveScSync ? 'All the cards scroll together. Tap to scroll each card on its own.' : 'Each card scrolls on its own. Tap to scroll them all together.'}">Sync scroll: ${liveScSync ? 'On' : 'Off'}</button>` : ''}
+          </span>
           <button type="button" id="ts-hbh-next-hole-bottom" class="ts-hbh-nav-btn ts-hbh-nav-btn-primary" ${nextDisabled?'disabled':''} title="Next hole">›</button>
         </div>
         ${liveScorecardsOpen ? `
@@ -9928,6 +9972,24 @@ function computedCourseHandicap(indexVal, tee){
         render();
       });
     }
+    const liveScSyncBtn = document.getElementById('ts-live-sc-sync-toggle');
+    if(liveScSyncBtn){
+      liveScSyncBtn.addEventListener('click', () => {
+        liveScSync = !liveScSync;
+        try{ localStorage.setItem(LIVE_SC_SYNC_KEY, liveScSync ? 'true' : 'false'); }catch(e){}
+        if(liveScSync){
+          // Line everything up with the first card (your own team's).
+          const first = document.querySelector('.ts-live-sc-scroll');
+          liveScScroll.all = first ? first.scrollLeft : liveScScroll.all;
+          liveScScroll.teams = {};
+        } else {
+          document.querySelectorAll('.ts-live-sc-scroll').forEach(b => { liveScScroll.teams[b.getAttribute('data-team')] = b.scrollLeft; });
+        }
+        saveLiveScScroll();
+        render();
+      });
+    }
+    setupLiveScorecardScroll();
     const bigControlsToggle = document.getElementById('ts-big-controls-toggle');
     if(bigControlsToggle){
       bigControlsToggle.addEventListener('click', () => {
