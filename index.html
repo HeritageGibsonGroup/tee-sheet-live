@@ -770,6 +770,7 @@
     background:var(--ivory); border:1px solid var(--ivory-line); border-radius:16px; padding:6px 12px; cursor:pointer;
   }
   .ts-duty-sort-btn.active{ background:var(--fairway); color:var(--ivory); border-color:var(--fairway); font-weight:600; }
+  .ts-duty-sort-btn:disabled{ opacity:.35; cursor:default; }
   .ts-duty-sort-btn.subtle-active{ background:#E4EFE1; color:#3E6B3A; border-color:#C9DDC5; }
   #ts-duty-filter{
     font-family:'Inter',sans-serif; font-size:13px; padding:6px 10px; border-radius:7px;
@@ -1089,7 +1090,7 @@
   // Shown in the top-right corner next to the script's own SCRIPT_VERSION, so
   // it's easy to see which page and script versions a site is running.
   // Bump it with every change to this file.
-  const APP_VERSION = '2026.12.06';
+  const APP_VERSION = '2026.12.06b';
   const PLAY_DOWS = [1,3,5]; // Mon, Wed, Fri
   const HOLES_CYCLE = ['18','F9','B9'];
   const HOLES_LABEL = { '18': '18 holes', 'F9': 'Front 9', 'B9': 'Back 9' };
@@ -6805,12 +6806,22 @@ function computedCourseHandicap(indexVal, tee){
           </select>` : ''}
         </div>`;
     };
+    // Tom (Dec 6, 2026): set the order of play without changing who is on
+    // each team. Moving a team just swaps its place in the list, so the team
+    // numbers follow the order of play. Admins only, and only before any
+    // score is posted for the round (scores and presses are by team number).
+    const roundHasScores = Object.values(round.scores || {}).some(ps => ps && Object.values(ps).some(v => typeof v === 'number'));
+    const canReorderTeams = isAdmin && !reviewing && !roundHasScores && teamsInfo.teams.length > 1;
     const teamsDisplayHtml = `
       <div class="ts-import-row">
         <span class="ts-import-row-label">Teams — ${esc(dateLabel)}</span>
+        ${canReorderTeams ? `<p style="margin:6px 0 0; font-size:12px; color:#6b6a5e;">Use ▲ / ▼ to set the order of play. The players stay together; only the team numbers change, so Team 1 goes off first.</p>` : ''}
         ${teamsInfo.teams.map((team, ti) => `
           <div class="ts-teams-block" style="margin-top:10px;">
-            <div class="ts-team-num">Team ${ti+1}</div>
+            <div class="ts-team-num" style="display:flex; align-items:center; gap:8px;">Team ${ti+1}${canReorderTeams ? `<span style="margin-left:auto; display:flex; gap:6px;">
+              <button type="button" class="ts-duty-sort-btn" data-team-move="${ti}" data-team-move-dir="-1" data-team-move-date="${dateKey}" ${ti===0?'disabled':''} title="Play this team earlier" aria-label="Move Team ${ti+1} earlier">▲</button>
+              <button type="button" class="ts-duty-sort-btn" data-team-move="${ti}" data-team-move-dir="1" data-team-move-date="${dateKey}" ${ti===teamsInfo.teams.length-1?'disabled':''} title="Play this team later" aria-label="Move Team ${ti+1} later">▼</button>
+            </span>` : ''}</div>
             ${team.length ? team.map(p => teamRosterRowHtml(p, false)).join('') : '<p class="ts-empty">No players.</p>'}
           </div>`).join('')}
         ${teamsInfo.notInBet.length ? `
@@ -9214,6 +9225,27 @@ function computedCourseHandicap(indexVal, tee){
     // Just recomputes that one player's own courseHandicap/strokesOff for the
     // new tee (same helper the swap above uses), in place on whichever team (or
     // bench slot) they're already in.
+    document.querySelectorAll('[data-team-move]').forEach(btn => {
+      btn.addEventListener('click', async () => {
+        const moveDate = btn.getAttribute('data-team-move-date');
+        const teamsInfo = data.teams[moveDate];
+        if(!teamsInfo) return;
+        const from = parseInt(btn.getAttribute('data-team-move'), 10);
+        const to = from + parseInt(btn.getAttribute('data-team-move-dir'), 10);
+        if(!(from >= 0 && to >= 0 && from < teamsInfo.teams.length && to < teamsInfo.teams.length)) return;
+        const t = teamsInfo.teams[from]; teamsInfo.teams[from] = teamsInfo.teams[to]; teamsInfo.teams[to] = t;
+        const round = data.rounds && data.rounds[moveDate];
+        if(round && round.presses){
+          const pf = round.presses[String(from)], pt = round.presses[String(to)];
+          delete round.presses[String(from)]; delete round.presses[String(to)];
+          if(pf) round.presses[String(to)] = pf;
+          if(pt) round.presses[String(from)] = pt;
+        }
+        if(typeof scoringTeamFilter === 'number') scoringTeamFilter = 'auto';
+        await saveData();
+        render();
+      });
+    });
     document.querySelectorAll('[data-team-tee-player]').forEach(sel => {
       sel.addEventListener('change', async () => {
         const pid = sel.getAttribute('data-team-tee-player');
