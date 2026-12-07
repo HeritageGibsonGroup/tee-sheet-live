@@ -1086,11 +1086,11 @@
   const GOLF_TOMORROW_EXTRA_CC = ['stevekirchhoff52@gmail.com', 'rtleene@aol.com'];
   const BOOKING_WINDOW_DAYS = 14; // club allows booking 2 weeks ahead
   const WEEKS_AHEAD = 52;
-  const VERSION_DATE = 'December 6, 2026'; // update this each time a change is promoted to live
+  const VERSION_DATE = 'December 7, 2026'; // update this each time a change is promoted to live
   // Shown in the top-right corner next to the script's own SCRIPT_VERSION, so
   // it's easy to see which page and script versions a site is running.
   // Bump it with every change to this file.
-  const APP_VERSION = '2026.12.06b';
+  const APP_VERSION = '2026.12.07';
   const PLAY_DOWS = [1,3,5]; // Mon, Wed, Fri
   const HOLES_CYCLE = ['18','F9','B9'];
   const HOLES_LABEL = { '18': '18 holes', 'F9': 'Front 9', 'B9': 'Back 9' };
@@ -4611,9 +4611,50 @@ function computedCourseHandicap(indexVal, tee){
     if(!s1 || !s2 || !s3) return [];
     if(!s1.allComplete || !s2.allComplete || s3.allComplete) return [];
     if(s1.winner === null || s2.winner === null) return [];
+    // The offer only lasts PRESS_WINDOW_MS after the last Series 2 score
+    // goes in, so a team can't sit on it until they know they'll win.
+    const deadline = pressDeadlineFor(dateKey);
+    if(deadline && Date.now() >= deadline) return [];
     const presses = round.presses || {};
     return teamsInfo.teams.map((t, ti) => ti).filter(ti =>
       teamsInfo.teams[ti].length > 0 && ti !== s1.winner && ti !== s2.winner && !presses[String(ti)]);
+  }
+
+  // How long a team has to press once Series 2 is done (Tom, Dec 7, 2026).
+  const PRESS_WINDOW_MS = 5 * 60 * 1000;
+  // When the press offer goes away: 5 minutes after the last score for
+  // Series 1 and 2 was posted by any team. The script stamps each score with
+  // the time it was first posted (round.scoreTimes[playerId][hole]); fixing a
+  // score later doesn't restart the clock. null when no score has a time
+  // (scores posted before this update), and then the offer stays open.
+  // Must match pressDeadline_() in Code_*.gs.
+  function pressDeadlineFor(dateKey){
+    const teamsInfo = data.teams[dateKey];
+    const round = data.rounds[dateKey];
+    if(!teamsInfo || !round || !round.scoreTimes) return null;
+    const groups = seriesHoleGroups(round.startHole);
+    const holes = groups[0].concat(groups[1] || []);
+    let last = 0;
+    teamsInfo.teams.forEach(team => (team || []).forEach(p => {
+      const times = (p && round.scoreTimes[p.id]) || {};
+      holes.forEach(h => { const t = Number(times[String(h)]); if(t > last) last = t; });
+    }));
+    return last ? last + PRESS_WINDOW_MS : null;
+  }
+
+  // Re-draws the page when an open press offer runs out, so the button
+  // disappears on its own even if nobody touches the phone.
+  let pressExpiryTimer = null;
+  function schedulePressExpiry(deadline){
+    if(pressExpiryTimer){ clearTimeout(pressExpiryTimer); pressExpiryTimer = null; }
+    if(!deadline) return;
+    const wait = deadline - Date.now();
+    if(wait <= 0) return;
+    pressExpiryTimer = setTimeout(() => { pressExpiryTimer = null; render(); }, wait + 500);
+  }
+
+  function fmtClockTime(ms){
+    return new Date(ms).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
   }
 
   // Records a press (or, admin only, undoes one). The script saves it and
@@ -7261,6 +7302,8 @@ function computedCourseHandicap(indexVal, tee){
     const pressEligible = pressEligibleTeams(dateKey, standings);
     const pressMade = standings ? (standings.pressResults || []) : [];
     const pressStake = standings ? standings.stake : round.stakePerSeries;
+    const pressDeadline = pressEligible.length ? pressDeadlineFor(dateKey) : null;
+    schedulePressExpiry(pressDeadline);
     const pressHtml = (standings && standings.noBet) ? '' : (pressEligible.length || pressMade.length) ? `
       <div class="ts-press-box">
         <div class="ts-press-title">Press</div>
@@ -7274,11 +7317,13 @@ function computedCourseHandicap(indexVal, tee){
         }).join('')}
         ${pressEligible.map(ti => {
           const onTeam = !!meId && data.teams[dateKey].teams[ti].some(p => p.id === meId);
-          const canPress = onTeam || isAdmin;
+          // Only a player on the team that lost Series 1 and 2 can press
+          // (Tom, Dec 7, 2026), not the other team and not an admin for them.
+          const untilText = pressDeadline ? ` Team ${ti+1} has until ${fmtClockTime(pressDeadline)} to decide.` : '';
           return `<div class="ts-press-offer">
-            <p class="ts-press-line"><b>Team ${ti+1} lost Series 1 and 2</b> and may press Series 3: an extra ${fmtMoney(pressStake)} bet on Series 3. Win Series 3 and you win the press, tie and the press ties, lose and you lose the press too. The other team can't decline.</p>
-            ${canPress ? `<button type="button" class="ts-accept-scores-btn" data-press-team="${ti}">Press Series 3 for Team ${ti+1}</button>`
-              : `<p class="ts-press-line" style="color:#6b6a5e;">A Team ${ti+1} player can press from here (pick your name in the "I'm" menu first).</p>`}
+            <p class="ts-press-line"><b>Team ${ti+1} lost Series 1 and 2</b> and may press Series 3: an extra ${fmtMoney(pressStake)} bet on Series 3. Win Series 3 and you win the press, tie and the press ties, lose and you lose the press too. The other team can't decline.${untilText}</p>
+            ${onTeam ? `<button type="button" class="ts-accept-scores-btn" data-press-team="${ti}">Team ${ti+1} chooses to press</button>`
+              : `<p class="ts-press-line" style="color:#6b6a5e;">Only a Team ${ti+1} player can press${meId ? '' : ' (pick your name in the "I\'m" menu first)'}.</p>`}
           </div>`;
         }).join('')}
       </div>` : '';
@@ -9167,10 +9212,13 @@ function computedCourseHandicap(indexVal, tee){
         const ti = Number(btn.dataset.pressTeam);
         const dk = scoringSelectedDate;
         const stake = (data.rounds[dk] && data.rounds[dk].stakePerSeries) || 1;
-        const ok = await askConfirm(`Press Series 3 for Team ${ti+1}?`,
+        const tooLate = () => { const d = pressDeadlineFor(dk); return !!d && Date.now() >= d; };
+        if(tooLate()){ await showMessage('Too late to press', 'The press had to be made within 5 minutes of the last Series 2 score.'); render(); return; }
+        const ok = await askConfirm(`Team ${ti+1} chooses to press?`,
           `This adds an extra ${fmtMoney(stake)} bet on Series 3. Win Series 3 and you win the press, tie and it ties, lose and you lose it too. Everyone playing today gets a message about it.`,
           'Press', 'Cancel');
         if(!ok) return;
+        if(tooLate()){ await showMessage('Too late to press', 'The press had to be made within 5 minutes of the last Series 2 score.'); render(); return; }
         btn.disabled = true;
         const res = await savePress(dk, ti, false);
         if(res.error){ await showMessage("Couldn't press", res.error); render(); return; }
