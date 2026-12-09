@@ -6636,7 +6636,7 @@ function computedCourseHandicap(indexVal, tee){
       </div>`;
   }
 
-  async function lunchPageCall(going){
+  async function lunchPageCall(going, fromEmail){
     const params = new URLSearchParams(window.location.search);
     const token = params.get('lunch') || '';
     const date = params.get('date') || '';
@@ -6647,7 +6647,7 @@ function computedCourseHandicap(indexVal, tee){
       res = await fetchWithTimeout(`${BACKEND_URL}?key=${encodeURIComponent(BACKEND_KEY)}&action=lunch_rsvp`, {
         method: 'POST', quietBusy: true,
         headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-        body: JSON.stringify({ token, date, going })
+        body: JSON.stringify({ token, date, going, fromEmail: !!fromEmail })
       });
     }
     const parsed = JSON.parse(await res.text());
@@ -6664,6 +6664,8 @@ function computedCourseHandicap(indexVal, tee){
       banner = `<div class="ts-lunch-info">This lunch has already happened. Watch for next month's invitation.</div>`;
     } else if(justChanged === 'yes' || (me.going && !justChanged)){
       banner = `<div class="ts-lunch-ok">✅ <b>You're on the list${first ? ', ' + esc(first) : ''}!</b> ${justChanged === 'yes' ? 'Thanks for letting us know.' : ''}</div>`;
+    } else if(justChanged === 'cancelled'){
+      banner = `<div class="ts-lunch-info">You took yourself off the list earlier${first ? ', ' + esc(first) : ''}, so you're not on it now. If you can come after all, tap <b>I'll be there</b> below.</div>`;
     } else if(justChanged === 'no'){
       banner = `<div class="ts-lunch-info">You're off the list${first ? ', ' + esc(first) : ''}. Thanks for letting us know. If your plans change again, tap the button below.</div>`;
     } else {
@@ -6673,7 +6675,8 @@ function computedCourseHandicap(indexVal, tee){
     const count = (v.attendees || []).length;
     const tableHtml = L.booked
       ? `<span class="ts-lunch-badge">Reservation made</span>`
-      : `<span class="ts-lunch-badge pending">Not booked yet</span><div class="ts-lunch-muted" style="margin-top:4px;">Tom books a table once ${L.minCount} or more are coming.</div>`;
+      : (L.past ? `<span class="ts-lunch-badge pending">No reservation</span>`
+        : `<span class="ts-lunch-badge pending">Not booked yet</span><div class="ts-lunch-muted" style="margin-top:4px;">Tom books a table once ${L.minCount} or more are coming.</div>`);
     const actionHtml = L.past ? '' : (me.going
       ? `<div class="ts-lunch-card" style="text-align:center;">
            <div style="font-size:15px; font-weight:600; margin-bottom:6px;">Plans changed?</div>
@@ -6694,7 +6697,7 @@ function computedCourseHandicap(indexVal, tee){
           <div class="ts-lunch-row"><div class="ts-lunch-lbl">Table</div><div>${tableHtml}</div></div>
         </div>
         <div class="ts-lunch-card">
-          <h3>Who's coming <small>${count} ${count === 1 ? 'person' : 'people'}</small></h3>
+          <h3>${L.past ? 'Who came' : "Who's coming"} <small>${count} ${count === 1 ? 'person' : 'people'}</small></h3>
           ${names ? `<ul class="ts-lunch-names">${names}</ul>` : `<p class="ts-lunch-muted" style="margin:0;">No one yet.</p>`}
         </div>
         ${actionHtml}
@@ -6724,8 +6727,10 @@ function computedCourseHandicap(indexVal, tee){
     try{
       let v, changed = '';
       if(wantsYes){
-        v = await lunchPageCall(true);
-        changed = 'yes';
+        v = await lunchPageCall(true, true);
+        // Someone who cancelled earlier and taps the email button again is
+        // not put back on the list; the page shows them a rejoin button.
+        changed = (v.me && v.me.going) ? 'yes' : 'cancelled';
         // Drop rsvp=yes from the address so reloading (or a later visit from
         // history after cancelling) doesn't sign them up again.
         params.delete('rsvp');
