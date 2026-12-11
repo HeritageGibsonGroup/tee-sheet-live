@@ -1126,7 +1126,7 @@
   // Shown in the top-right corner next to the script's own SCRIPT_VERSION, so
   // it's easy to see which page and script versions a site is running.
   // Bump it with every change to this file.
-  const APP_VERSION = '2026.12.11';
+  const APP_VERSION = '2026.12.11p';
   const PLAY_DOWS = [1,3,5]; // Mon, Wed, Fri
   const HOLES_CYCLE = ['18','F9','B9'];
   const HOLES_LABEL = { '18': '18 holes', 'F9': 'Front 9', 'B9': 'Back 9' };
@@ -4609,14 +4609,22 @@ function computedCourseHandicap(indexVal, tee){
     // again. Tie: the press ties, no extra money. With two teams that's Tom's
     // rule exactly: win = all square for the day, tie = down $2, lose = down $4
     // (at $1 a series).
+    // A team can say it will press before it knows whether it lost Series 1
+    // and 2 (Tom, Dec 11, 2026: the first group to finish hole 12 has to
+    // decide within 5 minutes, before the group behind posts). That press
+    // only counts once Series 1 and 2 are in and the team really lost both;
+    // otherwise it's off ('void'). 'waiting' = Series 1 or 2 not settled yet.
     const presses = round.presses || {};
     const last = seriesResults[NUM_SERIES - 1];
     const pressResults = [];
     activeTeams.forEach(ti => {
       const pr = presses[String(ti)];
       if(!pr) return;
+      const status = pressStatusFrom(seriesResults, ti);
       let outcome = 'pending';
-      if(last && last.allComplete){
+      if(status === 'unknown') outcome = 'waiting';
+      else if(status === 'no') outcome = 'void';
+      else if(last && last.allComplete){
         if(last.tie || last.winner === null) outcome = 'tie';
         else if(last.winner === ti){
           outcome = 'won';
@@ -4633,48 +4641,68 @@ function computedCourseHandicap(indexVal, tee){
     return { groups, teamSeriesNet, seriesResults, teamTotals, stake, exact, game, pressResults, noBet };
   }
 
-  // Who can press Series 3 right now: a team that lost Series 1 AND Series 2
-  // (both finished with a single winner that wasn't them; a tied series isn't
-  // a loss), while Series 3 isn't finished yet and the team hasn't already
-  // pressed. Returns team indexes.
-  function pressEligibleTeams(dateKey, standings){
+  // Whether team ti lost Series 1 AND Series 2 (each finished with a single
+  // winner that wasn't them; a tied series isn't a loss): 'yes', 'no' (it
+  // won or tied one of them), or 'unknown' (not every team has finished
+  // them yet).
+  function pressStatusFrom(seriesResults, ti){
+    const s1 = seriesResults[0], s2 = seriesResults[1];
+    if(!s1 || !s2) return 'no';
+    const lostOrUnknown = sr => !sr.allComplete ? 'unknown' : (sr.winner === null || sr.winner === ti) ? 'no' : 'yes';
+    const a = lostOrUnknown(s1), b = lostOrUnknown(s2);
+    if(a === 'no' || b === 'no') return 'no';
+    return (a === 'yes' && b === 'yes') ? 'yes' : 'unknown';
+  }
+
+  // Which teams can press right now, as [{ ti, conditional, deadline }].
+  // A team gets the offer once its OWN players have posted all of Series 1
+  // and 2 (through hole 12 on a normal start), for 5 minutes from its own
+  // last one of those scores. If the other teams haven't finished Series 2
+  // yet, the press is conditional: "we press if we lose Series 1 and 2".
+  // Teams that already won or tied Series 1 or 2 get no offer. Tom's rule,
+  // Dec 11, 2026, so the first group can't wait, birdie 13, then press.
+  function pressOffers(dateKey, standings){
     const teamsInfo = data.teams[dateKey];
     const round = data.rounds[dateKey];
     if(!teamsInfo || !round || !standings || NUM_SERIES < 3) return [];
     if(standings.noBet) return []; // no bet today, so nothing to press
-    const [s1, s2] = standings.seriesResults;
     const s3 = standings.seriesResults[NUM_SERIES - 1];
-    if(!s1 || !s2 || !s3) return [];
-    if(!s1.allComplete || !s2.allComplete || s3.allComplete) return [];
-    if(s1.winner === null || s2.winner === null) return [];
-    // The offer only lasts PRESS_WINDOW_MS after the last Series 2 score
-    // goes in, so a team can't sit on it until they know they'll win.
-    const deadline = pressDeadlineFor(dateKey);
-    if(deadline && Date.now() >= deadline) return [];
+    if(!s3 || s3.allComplete) return [];
     const presses = round.presses || {};
-    return teamsInfo.teams.map((t, ti) => ti).filter(ti =>
-      teamsInfo.teams[ti].length > 0 && ti !== s1.winner && ti !== s2.winner && !presses[String(ti)]);
+    const now = Date.now();
+    const offers = [];
+    teamsInfo.teams.forEach((team, ti) => {
+      if(!team || !team.length || presses[String(ti)]) return;
+      const net = standings.teamSeriesNet[ti] || [];
+      if(!(net[0] && net[0].complete && net[1] && net[1].complete)) return;
+      const status = pressStatusFrom(standings.seriesResults, ti);
+      if(status === 'no') return;
+      const deadline = pressDeadlineFor(dateKey, ti);
+      if(deadline && now >= deadline) return;
+      offers.push({ ti, conditional: status === 'unknown', deadline });
+    });
+    return offers;
   }
 
-  // How long a team has to press once Series 2 is done (Tom, Dec 7, 2026).
+  // How long a team has to press once it has posted Series 2 (Tom, Dec 7, 2026).
   const PRESS_WINDOW_MS = 5 * 60 * 1000;
-  // When the press offer goes away: 5 minutes after the last score for
-  // Series 1 and 2 was posted by any team. The script stamps each score with
+  // When team ti's press offer goes away: 5 minutes after that team's own
+  // last Series 1 or 2 score was posted. The script stamps each score with
   // the time it was first posted (round.scoreTimes[playerId][hole]); fixing a
-  // score later doesn't restart the clock. null when no score has a time
-  // (scores posted before this update), and then the offer stays open.
+  // score later doesn't restart the clock. null when none of those scores
+  // has a time (posted before Dec 7, 2026), and then the offer stays open.
   // Must match pressDeadline_() in Code_*.gs.
-  function pressDeadlineFor(dateKey){
+  function pressDeadlineFor(dateKey, ti){
     const teamsInfo = data.teams[dateKey];
     const round = data.rounds[dateKey];
     if(!teamsInfo || !round || !round.scoreTimes) return null;
     const groups = seriesHoleGroups(round.startHole);
     const holes = groups[0].concat(groups[1] || []);
     let last = 0;
-    teamsInfo.teams.forEach(team => (team || []).forEach(p => {
+    (teamsInfo.teams[ti] || []).forEach(p => {
       const times = (p && round.scoreTimes[p.id]) || {};
       holes.forEach(h => { const t = Number(times[String(h)]); if(t > last) last = t; });
-    }));
+    });
     return last ? last + PRESS_WINDOW_MS : null;
   }
 
@@ -4696,13 +4724,13 @@ function computedCourseHandicap(indexVal, tee){
   // Records a press (or, admin only, undoes one). The script saves it and
   // tells everyone playing that day (a Messages topic for that round plus an
   // email). Returns the script's reply, or { error } if it couldn't be reached.
-  async function savePress(dateKey, teamIndex, undo){
+  async function savePress(dateKey, teamIndex, undo, conditional){
     try{
       const url = `${BACKEND_URL}?key=${encodeURIComponent(BACKEND_KEY)}&action=press_series`;
       const res = await fetchWithTimeout(url, {
         method: 'POST',
         headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-        body: JSON.stringify({ dateKey, teamIndex, playerId: meId, undo: !!undo, adminPin: isAdmin ? (data.adminPin || '') : '' })
+        body: JSON.stringify({ dateKey, teamIndex, playerId: meId, undo: !!undo, conditional: !!conditional, adminPin: isAdmin ? (data.adminPin || '') : '' })
       });
       const parsed = JSON.parse(await res.text());
       if(parsed && parsed.round){
@@ -7692,30 +7720,40 @@ function computedCourseHandicap(indexVal, tee){
 
     // Press: offer it to a team that lost Series 1 and 2, and show any press
     // already made with how it came out. Shown on Live Scoring and Scoreboard.
-    const pressEligible = pressEligibleTeams(dateKey, standings);
+    const pressOfferList = pressOffers(dateKey, standings);
     const pressMade = standings ? (standings.pressResults || []) : [];
     const pressStake = standings ? standings.stake : round.stakePerSeries;
-    const pressDeadline = pressEligible.length ? pressDeadlineFor(dateKey) : null;
-    schedulePressExpiry(pressDeadline);
-    const pressHtml = (standings && standings.noBet) ? '' : (pressEligible.length || pressMade.length) ? `
+    const pressDeadlines = pressOfferList.map(o => o.deadline).filter(Boolean);
+    schedulePressExpiry(pressDeadlines.length ? Math.min(...pressDeadlines) : null);
+    const pressHtml = (standings && standings.noBet) ? '' : (pressOfferList.length || pressMade.length) ? `
       <div class="ts-press-box">
         <div class="ts-press-title">Press</div>
         ${pressMade.map(pr => {
           const byP = pr.by ? data.roster.find(r => r.id === pr.by) : null;
+          if(pr.outcome === 'waiting'){
+            return `<p class="ts-press-line"><b>Team ${pr.teamIndex+1} will press Series 3 if they lose Series 1 and 2</b>${byP ? ` (${playerLabel(byP)})` : ''}: an extra ${fmtMoney(pressStake)} bet. It counts once every team has finished Series 2 and Team ${pr.teamIndex+1} lost both.${isAdmin ? ` <button type="button" class="ts-duty-sort-btn" data-press-undo="${pr.teamIndex}">Undo press</button>` : ''}</p>`;
+          }
+          if(pr.outcome === 'void'){
+            return `<p class="ts-press-line"><b>No press for Team ${pr.teamIndex+1}.</b> They said they'd press if they lost Series 1 and 2, but they didn't lose both.${isAdmin ? ` <button type="button" class="ts-duty-sort-btn" data-press-undo="${pr.teamIndex}">Undo press</button>` : ''}</p>`;
+          }
           const outcomeText = pr.outcome === 'won' ? `Team ${pr.teamIndex+1} won Series 3, so they won the press too.`
             : pr.outcome === 'lost' ? `Team ${pr.teamIndex+1} lost Series 3, so they lost the press too.`
             : pr.outcome === 'tie' ? 'Series 3 was tied, so the press is tied too.'
             : 'Riding on Series 3.';
           return `<p class="ts-press-line"><b>Team ${pr.teamIndex+1} pressed Series 3</b>${byP ? ` (${playerLabel(byP)})` : ''}: an extra ${fmtMoney(pressStake)} bet. ${outcomeText}${isAdmin ? ` <button type="button" class="ts-duty-sort-btn" data-press-undo="${pr.teamIndex}">Undo press</button>` : ''}</p>`;
         }).join('')}
-        ${pressEligible.map(ti => {
+        ${pressOfferList.map(({ ti, conditional, deadline }) => {
+          // Only a player on that team can press (Tom, Dec 7, 2026), not the
+          // other team and not an admin for them.
           const onTeam = !!meId && data.teams[dateKey].teams[ti].some(p => p.id === meId);
-          // Only a player on the team that lost Series 1 and 2 can press
-          // (Tom, Dec 7, 2026), not the other team and not an admin for them.
-          const untilText = pressDeadline ? ` Team ${ti+1} has until ${fmtClockTime(pressDeadline)} to decide.` : '';
+          const untilText = deadline ? ` Team ${ti+1} has until ${fmtClockTime(deadline)} to decide (5 minutes after posting hole 12).` : '';
+          const manyTeams = data.teams[dateKey].teams.filter(t => t && t.length).length > 2;
+          const lead = conditional
+            ? `<b>Team ${ti+1} has finished Series 2.</b> If Team ${ti+1} ends up losing both Series 1 and 2 once the other ${manyTeams ? 'teams post' : 'team posts'}, Team ${ti+1} may press Series 3: an extra ${fmtMoney(pressStake)} bet on Series 3. Decide now: if you press and don't lose both, there's simply no press.`
+            : `<b>Team ${ti+1} lost Series 1 and 2</b> and may press Series 3: an extra ${fmtMoney(pressStake)} bet on Series 3.`;
           return `<div class="ts-press-offer">
-            <p class="ts-press-line"><b>Team ${ti+1} lost Series 1 and 2</b> and may press Series 3: an extra ${fmtMoney(pressStake)} bet on Series 3. Win Series 3 and you win the press, tie and the press ties, lose and you lose the press too. The other team can't decline.${untilText}</p>
-            ${onTeam ? `<button type="button" class="ts-accept-scores-btn" data-press-team="${ti}">Team ${ti+1} chooses to press</button>`
+            <p class="ts-press-line">${lead} Win Series 3 and you win the press, tie and the press ties, lose and you lose the press too. ${manyTeams ? "The other teams can't decline." : "The other team can't decline."}${untilText}</p>
+            ${onTeam ? `<button type="button" class="ts-accept-scores-btn" data-press-team="${ti}" data-press-conditional="${conditional ? '1' : ''}">${conditional ? `Team ${ti+1} chooses to press if we lose Series 1 and 2` : `Team ${ti+1} chooses to press`}</button>`
               : `<p class="ts-press-line" style="color:#6b6a5e;">Only a Team ${ti+1} player can press${meId ? '' : ' (pick your name in the "I\'m" menu first)'}.</p>`}
           </div>`;
         }).join('')}
@@ -9605,18 +9643,20 @@ function computedCourseHandicap(indexVal, tee){
         const ti = Number(btn.dataset.pressTeam);
         const dk = scoringSelectedDate;
         const stake = (data.rounds[dk] && data.rounds[dk].stakePerSeries) || 1;
-        const tooLate = () => { const d = pressDeadlineFor(dk); return !!d && Date.now() >= d; };
-        if(tooLate()){ await showMessage('Too late to press', 'The press had to be made within 5 minutes of the last Series 2 score.'); render(); return; }
-        const ok = await askConfirm(`Team ${ti+1} chooses to press?`,
-          `This adds an extra ${fmtMoney(stake)} bet on Series 3. Win Series 3 and you win the press, tie and it ties, lose and you lose it too. Everyone playing today gets a message about it.`,
+        const conditional = btn.dataset.pressConditional === '1';
+        const tooLateText = `Team ${ti+1} had to press within 5 minutes of posting its hole 12 score.`;
+        const tooLate = () => { const d = pressDeadlineFor(dk, ti); return !!d && Date.now() >= d; };
+        if(tooLate()){ await showMessage('Too late to press', tooLateText); render(); return; }
+        const ok = await askConfirm(conditional ? `Team ${ti+1} presses if it loses Series 1 and 2?` : `Team ${ti+1} chooses to press?`,
+          `${conditional ? `If Team ${ti+1} loses both Series 1 and 2, this adds an extra ${fmtMoney(stake)} bet on Series 3. If not, there's no press.` : `This adds an extra ${fmtMoney(stake)} bet on Series 3.`} Win Series 3 and you win the press, tie and it ties, lose and you lose it too. Everyone playing today gets a message about it.`,
           'Press', 'Cancel');
         if(!ok) return;
-        if(tooLate()){ await showMessage('Too late to press', 'The press had to be made within 5 minutes of the last Series 2 score.'); render(); return; }
+        if(tooLate()){ await showMessage('Too late to press', tooLateText); render(); return; }
         btn.disabled = true;
-        const res = await savePress(dk, ti, false);
+        const res = await savePress(dk, ti, false, conditional);
         if(res.error){ await showMessage("Couldn't press", res.error); render(); return; }
         render();
-        await showMessage('Press is on', `Team ${ti+1} has pressed Series 3. ${res.emailed ? `Everyone playing today (${res.emailed}) was emailed, and it's posted in Messages.` : "It's saved; the email couldn't go out, so tell the others in person."}`);
+        await showMessage('Press is on', `${conditional ? `Team ${ti+1} will press Series 3 if it loses Series 1 and 2.` : `Team ${ti+1} has pressed Series 3.`} ${res.emailed ? `Everyone playing today (${res.emailed}) was emailed, and it's posted in Messages.` : "It's saved; the email couldn't go out, so tell the others in person."}`);
       };
     });
     document.querySelectorAll('[data-press-undo]').forEach(btn => {
